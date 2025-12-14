@@ -1,0 +1,7 @@
+
+path: /content/drive/MyDrive/YoloV8_CupTea/2_dataset_yolo
+train: images/train
+val: images/val
+names:
+  - kahve_fincani
+  - cay_bardagi
