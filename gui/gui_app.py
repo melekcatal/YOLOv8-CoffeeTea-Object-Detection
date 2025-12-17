@@ -34,13 +34,14 @@ class YOLOApp(QWidget):
             sys.exit(1)
 
         self.model = YOLO(model_path)
+        print("Model sınıfları:", self.model.names)
+
         self.current_image = None
         self.annotated = None
 
         self.init_ui()
 
     def init_ui(self):
-        # ===== HEADER =====
         header = QLabel("YOLOv8 – Kahve Fincanı & Çay Bardağı Tespiti")
         header.setFont(QFont("Segoe UI", 18, QFont.Bold))
         header.setAlignment(Qt.AlignCenter)
@@ -52,7 +53,6 @@ class YOLOApp(QWidget):
             }
         """)
 
-        # ===== IMAGE AREAS =====
         self.lbl_original = QLabel("Original Image")
         self.lbl_result = QLabel("Detection Result")
 
@@ -68,7 +68,6 @@ class YOLOApp(QWidget):
                 }
             """)
 
-        # ===== BUTTONS (YAN YANA) =====
         self.btn_select = QPushButton("📂 Görsel Seç")
         self.btn_test = QPushButton("▶ Test Et")
         self.btn_save = QPushButton("💾 Kaydet")
@@ -86,31 +85,20 @@ class YOLOApp(QWidget):
         self.btn_save.clicked.connect(self.save_image)
 
         button_layout = QHBoxLayout()
-        button_layout.setSpacing(20)
         button_layout.addWidget(self.btn_select)
         button_layout.addWidget(self.btn_test)
         button_layout.addWidget(self.btn_save)
 
-        # ===== DETECTION LIST =====
         list_title = QLabel("Tespit Edilen Nesneler")
         list_title.setFont(QFont("Segoe UI", 13, QFont.Bold))
 
         self.list_widget = QListWidget()
         self.list_widget.setFont(QFont("Segoe UI", 11))
-        self.list_widget.setStyleSheet("""
-            QListWidget {
-                border-radius: 8px;
-                border: 1px solid #ccc;
-                background-color: white;
-                padding: 5px;
-            }
-        """)
 
         right_panel = QVBoxLayout()
         right_panel.addWidget(list_title)
         right_panel.addWidget(self.list_widget)
 
-        # ===== MAIN LAYOUT =====
         images_layout = QHBoxLayout()
         images_layout.addWidget(self.lbl_original)
         images_layout.addWidget(self.lbl_result)
@@ -118,9 +106,7 @@ class YOLOApp(QWidget):
 
         main_layout = QVBoxLayout()
         main_layout.addWidget(header)
-        main_layout.addSpacing(10)
         main_layout.addLayout(images_layout)
-        main_layout.addSpacing(15)
         main_layout.addLayout(button_layout)
 
         self.setLayout(main_layout)
@@ -137,7 +123,6 @@ class YOLOApp(QWidget):
             }}
         """
 
-    # ===== LOGIC =====
     def select_image(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Görsel Seç", "", "Images (*.jpg *.png *.jpeg)"
@@ -158,24 +143,51 @@ class YOLOApp(QWidget):
             QMessageBox.information(self, "Uyarı", "Önce bir görsel seçiniz.")
             return
 
-        results = self.model.predict(self.current_image, conf=0.25, verbose=False)
-        r = results[0]
+        img_bgr = cv2.imread(self.current_image)
+        img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
 
+        results = self.model.predict(
+            img_rgb,
+            conf=0.1,
+            iou=0.5,
+            verbose=False
+        )
+
+        r = results[0]
         img = r.plot()
         self.annotated = img.copy()
         self.lbl_result.setPixmap(cv_to_pixmap(img))
 
         self.list_widget.clear()
-        if r.boxes is None:
+        if r.boxes is None or len(r.boxes) == 0:
             self.list_widget.addItem("Nesne tespit edilmedi")
             return
 
-        cls_ids = [int(c) for c in r.boxes.cls.tolist()]
         names = self.model.names
-        counts = Counter([names[i] for i in cls_ids])
 
-        for k, v in counts.items():
-            self.list_widget.addItem(f"{k} : {v}")
+        # ---- SINIF KARIŞMASI ÇÖZÜMÜ ----
+        best_per_class = {}
+
+        for box in r.boxes:
+            cls_id = int(box.cls.item())
+            conf = float(box.conf.item())
+
+            # düşük güvenli tahminleri at
+            if conf < 0.3:
+                continue
+
+            class_name = names[cls_id]
+
+            # aynı sınıfta en yüksek confidence'ı tut
+            if class_name not in best_per_class or conf > best_per_class[class_name]:
+                best_per_class[class_name] = conf
+
+        if not best_per_class:
+            self.list_widget.addItem("Düşük güvenli tespitler elendi")
+            return
+
+        for cls_name in best_per_class.keys():
+            self.list_widget.addItem(f"{cls_name} : 1")
 
     def save_image(self):
         if self.annotated is None:
